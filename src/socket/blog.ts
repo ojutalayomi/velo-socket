@@ -20,6 +20,7 @@ import { getMutualIds, threadAccess } from '../lib/postAudience.js';
 import { resolveAudience } from '../lib/postVisibility.js';
 import { pollOutlivesSchedule, validateScheduledFor } from '../lib/scheduling.js';
 import { deleteFileFromS3 } from "../s3.js";
+import { POST_MEDIA_BUCKET, deletableMediaKeys, sanitizePostMedia } from "../lib/postMedia.js";
 import { offlineMessageManager } from '../offline-messages.js';
 import { redis } from '../redis.js';
 import { deliverPush, messagePreview } from '../push.js';
@@ -539,6 +540,10 @@ io.on('connection', (socket) => {
                     }
                 } else if (data.type === "quote") {
                     // Create a new quoted post
+                    const quoteMedia = sanitizePostMedia(data.post.Image);
+                    if (!quoteMedia) {
+                        return io.to(`user:${userId}`).emit("post_reaction_response", { message: "One of the attached files is not valid.", success: false, postId: data.post.PostID, reaction: data.action });
+                    }
                     const quoteAudience = resolveAudience(data.post);
                     const quote: SharedBlogPost = {
                         _id: new ObjectId(),
@@ -550,7 +555,7 @@ io.on('connection', (socket) => {
                         TimeOfPost: new Date().toISOString(),
                         Visibility: quoteAudience.Visibility,
                         Caption: data.post.Caption ?? "", // Include user's caption
-                        Image: data.post.Image ?? [],
+                        Image: quoteMedia,
                         IsFollowing: false,
                         NoOfLikes: 0,
                         Liked: false,
@@ -705,6 +710,12 @@ io.on('connection', (socket) => {
                 return io.to(`user:${userId}`).emit("post_response", { message: `You're not allowed to ${data.Type}!`, success: false });
             }
         
+            // Media must be links to our own bucket: it is later shown to everyone and, on delete, removed from storage.
+            const media = sanitizePostMedia(data.Image);
+            if (!media) {
+                return io.to(`user:${userId}`).emit("post_response", { message: "One of the attached files is not valid.", success: false });
+            }
+
             // One control sets who can see the post and who can reply; never trust a client's pair.
             const audience = resolveAudience(data);
 
@@ -719,7 +730,7 @@ io.on('connection', (socket) => {
                 TimeOfPost: new Date().toISOString(),
                 Visibility: audience.Visibility,
                 Caption: data.Caption ?? '',
-                Image: data.Image ?? [],
+                Image: media,
                 IsFollowing: false,
                 NoOfLikes: 0,
                 Liked: false,
@@ -974,10 +985,13 @@ io.on('connection', (socket) => {
             await shares.deleteMany({ OriginalPostId: data.postId });
             await comments.deleteMany({ ParentId: data.postId });
 
-            if(post.Image.length > 0) {
-                post.Image.map(async (media: string) => {
-                    await deleteFileFromS3('post-s', [media]);
-                })
+            // Best effort, after the post is gone. Only objects this user uploaded and nothing else
+            // still shows are removed; the keys never come from the client's say-so.
+            try {
+                const mediaKeys = await deletableMediaKeys(db, post, userId);
+                if (mediaKeys.length > 0) await deleteFileFromS3(POST_MEDIA_BUCKET, mediaKeys);
+            } catch (error) {
+                console.error('Error deleting post media from S3:', error);
             }
             // If the post is a comment, update the parent post
             if(post.Type === 'comment') {
