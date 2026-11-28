@@ -1,7 +1,8 @@
 import { timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
 
-import { userIdFromBearer } from './socketAuth.js';
+import { isSessionLive } from './sessionLive.js';
+import { claimsFromBearer } from './socketAuth.js';
 
 function bearer(header: string | undefined): string {
   return header?.startsWith('Bearer ') ? header.slice(7) : '';
@@ -19,5 +20,16 @@ export function secretMatches(presented: string, secret: string | undefined): bo
 export const isServiceRequest = (req: Pick<Request, 'headers'>) =>
   secretMatches(bearer(req.headers.authorization), process.env.SOCKET_BROADCAST_SECRET);
 
-/** The signed-in user behind a request, from the token the web app issues. */
-export const requestUserId = (req: Pick<Request, 'headers'>) => userIdFromBearer(req.headers.authorization);
+/**
+ * The signed-in user behind a request, from the token the web app issues, provided the session it
+ * was issued for is still signed in.
+ */
+export async function requestUserId(
+  req: Pick<Request, 'headers'>,
+  // Loaded on first use: the database module connects as soon as it is imported.
+  lookup: () => Promise<Parameters<typeof isSessionLive>[0]> = async () => (await import('../mongodb.js')).getMongoDb()
+): Promise<string | null> {
+  const claims = claimsFromBearer(req.headers.authorization);
+  if (!claims) return null;
+  return (await isSessionLive(await lookup(), claims)) ? claims.userId : null;
+}

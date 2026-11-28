@@ -43,3 +43,23 @@ test('rejects missing, malformed and unconfigured input', () => {
   assert.equal(verifySocketToken('not-a-token', SECRET, now), null);
   assert.equal(verifySocketToken(sign(valid), undefined, now), null);
 });
+
+import { socketTokenClaims } from '../../lib/socketAuth.js';
+
+const SID = 'a'.repeat(64);
+
+test('claims carry the session the token was issued for', () => {
+  assert.deepEqual(socketTokenClaims(sign({ ...valid, sid: SID }), SECRET, now), { userId: 'u1', sid: SID });
+  assert.deepEqual(socketTokenClaims(sign(valid), SECRET, now), { userId: 'u1' });
+});
+
+test('a session id that is not a SHA-256 hex string makes the token invalid', () => {
+  for (const sid of ['short', 'A'.repeat(64), 5, null, {}, ['x']]) {
+    assert.equal(socketTokenClaims(sign({ ...valid, sid }), SECRET, now), null);
+  }
+});
+
+test('the session id cannot be added to a token without the secret', () => {
+  const [h, , s] = sign(valid).split('.');
+  assert.equal(socketTokenClaims(`${h}.${b64({ ...valid, sid: SID })}.${s}`, SECRET, now), null);
+});

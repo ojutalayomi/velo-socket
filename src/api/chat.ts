@@ -8,7 +8,7 @@ import { io } from '../socket.js';
 import { ObjectId } from 'mongodb';
 import { SocialMediaUser } from '../lib/User.js';
 import { aiModel, openRouter } from '../lib/openRouter.js';
-import { userIdFromBearer } from '../lib/socketAuth.js';
+import { requestUserId } from '../lib/serviceAuth.js';
 
 const router = Router();
 
@@ -43,7 +43,7 @@ const chatHandler: RequestHandler = async (req, res) => {
       res.status(503).json({ error: 'Chat endpoint not configured' });
       return;
     }
-    const callerId = userIdFromBearer(req.headers.authorization);
+    const callerId = await requestUserId(req);
     if (!callerId) {
       res.status(401).json({ error: 'Unauthorized' });
       return;

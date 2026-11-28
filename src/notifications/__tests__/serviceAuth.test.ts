@@ -5,8 +5,8 @@ import { afterEach, test } from 'node:test';
 import { isServiceRequest, requestUserId, secretMatches } from '../../lib/serviceAuth.js';
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-function token(sub: string, secret: string) {
-  const body = `${b64({ alg: 'HS256' })}.${b64({ sub, aud: 'velo-socket', exp: Math.floor(Date.now() / 1000) + 600 })}`;
+function token(sub: string, secret: string, sid?: string) {
+  const body = `${b64({ alg: 'HS256' })}.${b64({ sub, aud: 'velo-socket', exp: Math.floor(Date.now() / 1000) + 600, ...(sid ? { sid } : {}) })}`;
   return `${body}.${createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 const req = (authorization?: string) => ({ headers: { authorization } });
@@ -35,11 +35,23 @@ test('without a configured secret nothing counts as a service request', () => {
   assert.equal(isServiceRequest(req('Bearer ')), false);
 });
 
-test('requestUserId reads the signed-in user from a valid token only', () => {
+const SID = 'a'.repeat(64);
+const rows = (...live: { tokenHash: string; userId: string }[]) => async () =>
+  ({ collection: () => ({ findOne: async (f: { tokenHash: string; userId: string }) => live.find((r) => r.tokenHash === f.tokenHash && r.userId === f.userId) ?? null }) }) as never;
+const noRows = rows();
+
+test('requestUserId reads the signed-in user from a valid token only', async () => {
   process.env.SOCKET_AUTH_SECRET = 'auth';
-  assert.equal(requestUserId(req(`Bearer ${token('u1', 'auth')}`)), 'u1');
-  assert.equal(requestUserId(req(`Bearer ${token('u1', 'wrong')}`)), null);
-  assert.equal(requestUserId(req(undefined)), null);
+  assert.equal(await requestUserId(req(`Bearer ${token('u1', 'auth')}`), noRows), 'u1');
+  assert.equal(await requestUserId(req(`Bearer ${token('u1', 'wrong')}`), noRows), null);
+  assert.equal(await requestUserId(req(undefined), noRows), null);
+});
+
+test('a token tied to a session works only while that session is signed in', async () => {
+  process.env.SOCKET_AUTH_SECRET = 'auth';
+  const bound = req(`Bearer ${token('u1', 'auth', SID)}`);
+  assert.equal(await requestUserId(bound, rows({ tokenHash: SID, userId: 'u1' })), 'u1');
+  assert.equal(await requestUserId(bound, noRows), null);
 });
 
 test('a user token is not a service credential', () => {

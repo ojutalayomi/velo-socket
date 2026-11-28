@@ -28,9 +28,9 @@ const requireService: RequestHandler = (req, res, next) => {
 };
 
 // Get call information by call ID
-const getCallInfoHandler: RequestHandler<{ callId: string }> = (req, res) => {
+const getCallInfoHandler: RequestHandler<{ callId: string }> = async (req, res) => {
   const service = isServiceRequest(req);
-  const userId = service ? null : requestUserId(req);
+  const userId = service ? null : await requestUserId(req);
   if (!service && !userId) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
@@ -51,9 +51,9 @@ const getCallInfoHandler: RequestHandler<{ callId: string }> = (req, res) => {
 router.get('/:callId', getCallInfoHandler);
 
 // Get active calls for a specific user
-const getUserActiveCallsHandler: RequestHandler<{ userId: string }> = (req, res) => {
+const getUserActiveCallsHandler: RequestHandler<{ userId: string }> = async (req, res) => {
   const { userId } = req.params;
-  if (!isServiceRequest(req) && requestUserId(req) !== userId) {
+  if (!isServiceRequest(req) && (await requestUserId(req)) !== userId) {
     res.status(401).json({ error: 'Unauthorized' });
     return;
   }

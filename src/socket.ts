@@ -3,7 +3,8 @@ import { Server, Socket } from 'socket.io';
 import { corsOptions } from './server.js';
 import { server } from './server.js';
 import { getMongoDb } from './mongodb.js';
-import { socketAuthEnforced, verifySocketToken } from './lib/socketAuth.js';
+import { isSessionLive } from './lib/sessionLive.js';
+import { socketAuthEnforced, socketTokenClaims } from './lib/socketAuth.js';
 
 
 export const io = new Server(server, {
@@ -28,9 +29,16 @@ io.use(async (socket: UserSocket, next) => {
   // send one, SOCKET_AUTH_ENFORCE=true makes it mandatory.
   const proof = socket.handshake.auth?.token;
   if (proof) {
-    if (verifySocketToken(proof, process.env.SOCKET_AUTH_SECRET) !== token.toString()) {
+    const claims = socketTokenClaims(proof, process.env.SOCKET_AUTH_SECRET);
+    if (!claims || claims.userId !== token.toString()) {
       return next(new Error('Authentication error'));
     }
+    // A token outlives the session it was issued for, so ask whether that session still exists.
+    if (!(await isSessionLive(await getMongoDb(), claims))) {
+      return next(new Error('Authentication error'));
+    }
+    // Remembered so that ending this one session can close just this connection.
+    socket.data.sid = claims.sid;
   } else if (socketAuthEnforced()) {
     return next(new Error('Authentication error'));
   }
