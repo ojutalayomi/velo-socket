@@ -3,9 +3,11 @@ config()
 import express from 'express';
 import http from 'http';
 import { join } from 'path';
+import { securityHeaders } from './lib/httpHeaders.js';
 
 
 export const app = express();
+app.disable('x-powered-by');
 
 const formatDuration = (durationNs: bigint) => {
   if (durationNs < 1_000n) {
@@ -32,6 +34,7 @@ const formatGinTimestamp = (date: Date) => {
 };
 
 // Middleware
+app.use(securityHeaders);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -61,7 +64,6 @@ const whitelist = [process.env.ALLOWED_URL, process.env.ALLOWED_URL_1, process.e
 
 export const corsOptions = {
   origin: function (origin: any, callback: (arg0: Error | null, arg1: boolean | undefined) => void) {
-    console.log('Request Origin:', origin);
     if (whitelist.indexOf(origin || '') !== -1 || !origin) {
       callback(null, true);
     } else {
