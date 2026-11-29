@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import { groupsOf } from './lib/groupRooms.js';
 import { io } from './socket.js';
 import { MongoDBClient } from './mongodb.js';
 import type Redis from 'ioredis';
@@ -61,13 +62,7 @@ export async function updateLastActive(userId: string, redis: Redis) {
   await redis.set(`user:${userId}:lastActive`, new Date().toISOString());
 }
 
-export const fetchUserGroup = async (userId: string) => {
-  const db = await new MongoDBClient().init();
-  const participantList = await db.chatParticipants().find({ userId: userId, chatType: 'Group' }).toArray();
-  const chatIds = participantList.map(chat => chat.chatId);
-  
-  return db.chats().find({ _id: { $in: chatIds.map(id => new ObjectId(id)) } }).toArray();
-};
+export const fetchUserGroup = async (userId: string) => groupsOf(await new MongoDBClient().init(), userId);
 
 /** Membership is the existence of a Chat_Participants row for (chatId, userId). */
 export const isChatParticipant = async (chatId: string, userId: string) => {
