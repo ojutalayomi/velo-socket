@@ -27,6 +27,8 @@ import chatHandler from './api/chat.js';
 import { MongoDBClient } from './mongodb.js';
 import { ensureInAppIndexes } from './notifications/inApp.js';
 import { startScheduledPostSweep, sweepScheduledPosts } from './lib/scheduledPosts.js';
+import { startStatusSweep, sweepExpiredStatuses } from './lib/statusSweep.js';
+import { deleteFileFromS3 } from './s3.js';
 import { withAuthors } from './lib/postAuthors.js';
 import { publishPost } from './socket/blog.js';
 import type { BlogPost } from './types.js';
@@ -63,6 +65,20 @@ startScheduledPostSweep(async () => {
   return sweepScheduledPosts(db.posts() as never, async (doc) => {
     const [withAuthor] = await withAuthors(db.users(), [doc]);
     await publishPost(withAuthor as unknown as BlogPost);
+  });
+});
+
+// Expired statuses are removed here, with their views, likes and media, before the database's own backstop.
+startStatusSweep(async () => {
+  const db = await new MongoDBClient().init();
+  return sweepExpiredStatuses({
+    statuses: db.statuses() as never,
+    statusViewers: db.statusViewers() as never,
+    statusLikes: db.statusLikes() as never,
+    posts: db.posts() as never,
+    postsComments: db.postsComments() as never,
+    postsShares: db.postsShares() as never,
+    deleteObjects: deleteFileFromS3,
   });
 });
 
