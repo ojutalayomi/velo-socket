@@ -1,3 +1,4 @@
+import { forViewer } from '../lib/participantView.js';
 import { ObjectId } from "mongodb";
 import * as S3 from "../s3.js";
 import { AttachmentSchema, ConvoType1, MessageAttributes, MessageType, msgStatus, NewChat_, Reaction, UserSchema } from "../types.js";
@@ -78,7 +79,8 @@ io.on('connection', async (socket: UserSocket) => {
           const recipientChat = {
             ...chat,
             _id: chat._id.toString(),
-            participants: participants.map(participant =>
+            // Each recipient gets the roster with only their own settings on it.
+            participants: forViewer(participants, recipientId).map(participant =>
               chat.chatType === 'DM' && participant.userId === userId
                 ? { ...participant, displayPicture: sender?.displayPicture ?? participant.displayPicture ?? '' }
                 : participant
@@ -629,10 +631,9 @@ io.on('connection', async (socket: UserSocket) => {
 
         io.in(memberIds.map(id => `user:${id}`)).socketsJoin(`group:${chatId}`);
 
-        const chatPayload = { ...chat, _id: chat._id.toString(), participants };
-
         // Added members need the whole conversation; requestId must be the recipient.
         for (const addedUserId of addedIds) {
+          const chatPayload = { ...chat, _id: chat._id.toString(), participants: forViewer(participants, addedUserId) };
           await offlineMessageManager.broadcastMessage(
             { type: 'newChat', data: { chat: chatPayload, requestId: addedUserId } },
             undefined,
@@ -640,11 +641,14 @@ io.on('connection', async (socket: UserSocket) => {
           );
         }
 
-        await offlineMessageManager.broadcastMessage(
-          { type: 'chatParticipantsUpdated', data: { chatId, participants, adminIds: chat.adminIds ?? [] } },
-          undefined,
-          memberIds
-        );
+        // One roster per member: their own settings stay on their own row only.
+        for (const memberId of memberIds) {
+          await offlineMessageManager.broadcastMessage(
+            { type: 'chatParticipantsUpdated', data: { chatId, participants: forViewer(participants, memberId), adminIds: chat.adminIds ?? [] } },
+            undefined,
+            [memberId]
+          );
+        }
 
         ack?.();
       } catch (error) {
@@ -690,11 +694,13 @@ io.on('connection', async (socket: UserSocket) => {
         }
 
         if (chat && memberIds.length > 0) {
-          await offlineMessageManager.broadcastMessage(
-            { type: 'chatParticipantsUpdated', data: { chatId, participants, adminIds: chat.adminIds ?? [] } },
-            undefined,
-            memberIds
-          );
+          for (const memberId of memberIds) {
+            await offlineMessageManager.broadcastMessage(
+              { type: 'chatParticipantsUpdated', data: { chatId, participants: forViewer(participants, memberId), adminIds: chat.adminIds ?? [] } },
+              undefined,
+              [memberId]
+            );
+          }
         }
 
         ack?.();
