@@ -20,6 +20,7 @@ import { getMutualIds, threadAccess } from '../lib/postAudience.js';
 import { resolveAudience } from '../lib/postVisibility.js';
 import { pollOutlivesSchedule, validateScheduledFor } from '../lib/scheduling.js';
 import { deleteFileFromS3 } from "../s3.js";
+import { createdPostType, planReaction, sanitizeCaption } from "../lib/postInput.js";
 import { POST_MEDIA_BUCKET, deletableMediaKeys, sanitizePostMedia } from "../lib/postMedia.js";
 import { offlineMessageManager } from '../offline-messages.js';
 import { redis } from '../redis.js';
@@ -223,6 +224,13 @@ io.on('connection', (socket) => {
         let targetType: NotificationTarget = 'post';
 
         try {
+            // What this reaction does (which counter, which direction) is decided from its type
+            // alone: the client's own `key` and `value` are never used.
+            const plan = planReaction(data?.type);
+            if (!plan || typeof data.postId !== 'string' || !data.postId) {
+                return io.to(`user:${userId}`).emit("post_reaction_response", { message: "This is an invalid reaction!", success: false, postId: data?.postId, reaction: data?.type });
+            }
+
             // Connect to MongoDB
             const db = await new MongoDBClient().init();
             const collection = db.users();
@@ -261,17 +269,15 @@ io.on('connection', (socket) => {
             }
 
             // A post you can't read can't be liked or bookmarked. Undoing is always allowed.
-            if (!data.type?.includes('un') && !(await threadAccess(db, post as unknown as Record<string, unknown>, userId)).visible) {
+            if (!plan.undo && !(await threadAccess(db, post as unknown as Record<string, unknown>, userId)).visible) {
                 return io.to(`user:${userId}`).emit("post_reaction_response", { message: "Blog is not available!", success: false, postId: data.postId, reaction: data.type });
             }
 
-            if (!data.type) return io.to(`user:${userId}`).emit("post_reaction_response", { message: "This is an invalid reaction!", success: false, postId: data.postId, reaction: data.type });
-
-            const currentCollection = data.type.includes('like') ? db.postsLikes() : db.postsBookmarks();
+            const currentCollection = plan.collection === 'likes' ? db.postsLikes() : db.postsBookmarks();
             
             const existingReaction = await currentCollection.findOne({ postId: data.postId, userId: userId });
 
-            if(data.type.includes('un')){
+            if(plan.undo){
                 // Check if the user has already reacted to the post
                 if (!existingReaction) {
                     return io.to(`user:${userId}`).emit("post_reaction_response", {
@@ -287,7 +293,7 @@ io.on('connection', (socket) => {
                 
                 await PostsOrSharesOrComments.updateOne(
                     { PostID: data.postId }, 
-                    { $inc: { [data.key]: -1 } } // if data.type is like -> { $inc: { [`NoOfLikes`]: -1 } }
+                    { $inc: { [plan.key]: -1 } }
                 );
 
                 if (data.type === 'unlike' && post.UserId && post.UserId !== userId) {
@@ -329,7 +335,7 @@ io.on('connection', (socket) => {
                 
                 await PostsOrSharesOrComments.updateOne(
                     { PostID: data.postId }, 
-                    { $inc: { [data.key]: 1 } } // if data.type is like -> { $inc: { [`NoOfLikes`]: 1 } }
+                    { $inc: { [plan.key]: 1 } }
                 );
 
                 if (data.type === 'like' && post.UserId && post.UserId !== userId) {
@@ -358,7 +364,7 @@ io.on('connection', (socket) => {
                 data: { 
                     postId: post.PostID,  
                     update: {
-                        [data.key]: data.value === 'inc' ? post[data.key] + 1 : post[data.key] - 1
+                        [plan.key]: Math.max(0, ((post[plan.key] as number | undefined) ?? 0) + plan.delta)
                     },
                     type: data.type
                 }
@@ -540,6 +546,10 @@ io.on('connection', (socket) => {
                     }
                 } else if (data.type === "quote") {
                     // Create a new quoted post
+                    const quoteCaption = sanitizeCaption(data.post.Caption);
+                    if (quoteCaption === null) {
+                        return io.to(`user:${userId}`).emit("post_reaction_response", { message: "That caption is not valid.", success: false, postId: data.post.PostID, reaction: data.action });
+                    }
                     const quoteMedia = sanitizePostMedia(data.post.Image);
                     if (!quoteMedia) {
                         return io.to(`user:${userId}`).emit("post_reaction_response", { message: "One of the attached files is not valid.", success: false, postId: data.post.PostID, reaction: data.action });
@@ -554,7 +564,7 @@ io.on('connection', (socket) => {
                         Verified: user.verified ?? false,
                         TimeOfPost: new Date().toISOString(),
                         Visibility: quoteAudience.Visibility,
-                        Caption: data.post.Caption ?? "", // Include user's caption
+                        Caption: quoteCaption, // Include user's caption
                         Image: quoteMedia,
                         IsFollowing: false,
                         NoOfLikes: 0,
@@ -565,7 +575,7 @@ io.on('connection', (socket) => {
                         Bookmarked: false,
                         Shared: false,
                         Username: user.username || "",
-                        Code: data.post.Code,
+                        Code: "",
                         WhoCanComment: quoteAudience.WhoCanComment,
                         Type: "quote",
                         PostID: "",
@@ -707,9 +717,16 @@ io.on('connection', (socket) => {
             const user = await collection.findOne({ _id: new ObjectId(userId.toString()) });
         
             if (!user) {
-                return io.to(`user:${userId}`).emit("post_response", { message: `You're not allowed to ${data.Type}!`, success: false });
+                return io.to(`user:${userId}`).emit("post_response", { message: `You're not allowed to ${String(data?.Type)}!`, success: false });
             }
         
+            // Only a post or a comment is made here, with a caption that is text of a sensible size.
+            const postType = createdPostType(data?.Type);
+            const caption = sanitizeCaption(data?.Caption);
+            if (!postType || caption === null) {
+                return io.to(`user:${userId}`).emit("post_response", { message: "That post is not valid.", success: false });
+            }
+
             // Media must be links to our own bucket: it is later shown to everyone and, on delete, removed from storage.
             const media = sanitizePostMedia(data.Image);
             if (!media) {
@@ -722,14 +739,15 @@ io.on('connection', (socket) => {
             // Create a new blog
             const blog: BlogPost = {
                 _id: new ObjectId(),
-                ParentId: data.ParentId || '',
+                // Only a comment belongs to a thread.
+                ParentId: postType === 'comment' && typeof data.ParentId === 'string' ? data.ParentId : '',
                 UserId: userId,
                 DisplayPicture: user.displayPicture || '',
                 NameOfPoster: `${user.firstname ?? ''} ${user.lastname ?? ''}`.trim(),
                 Verified: user.verified ?? false,
                 TimeOfPost: new Date().toISOString(),
                 Visibility: audience.Visibility,
-                Caption: data.Caption ?? '',
+                Caption: caption,
                 Image: media,
                 IsFollowing: false,
                 NoOfLikes: 0,
@@ -740,9 +758,9 @@ io.on('connection', (socket) => {
                 Bookmarked: false,
                 Shared: false,
                 Username: user.username || '',
-                Code: data.Code,
+                Code: '',
                 WhoCanComment: audience.WhoCanComment,
-                Type: data.Type,
+                Type: postType,
                 PostID: "",
             };
             blog.PostID = blog._id.toString();
@@ -793,25 +811,25 @@ io.on('connection', (socket) => {
             }
 
             if(blog.Type === 'comment') {
-                if (!data.ParentId) {
+                if (!blog.ParentId) {
                     return io.to(`user:${userId}`).emit("post_response", { 
                         message: "ParentId is needed!", 
                         success: false 
                     });
                 }
                 // Check if the post exists in the posts collection
-                let post = await posts.findOne({ PostID: data.ParentId });
+                let post = await posts.findOne({ PostID: blog.ParentId });
                 PostsOrSharesOrComments = posts;
                 
                 // If not found, check in the shares collection
                 if (!post) {
-                    post = await shares.findOne({ PostID: data.ParentId });
+                    post = await shares.findOne({ PostID: blog.ParentId });
                     PostsOrSharesOrComments = shares;
                 } 
                 
                 if (!post) {
                     // Check if the post is a comment
-                    post = await comments.findOne({ PostID: data.ParentId });
+                    post = await comments.findOne({ PostID: blog.ParentId });
                     PostsOrSharesOrComments = comments;
                 }
 
@@ -835,7 +853,7 @@ io.on('connection', (socket) => {
                 // Save the new comment and update the post
                 await comments.insertOne(withoutAuthor(blog));
             
-                await PostsOrSharesOrComments.updateOne({ PostID: data.ParentId }, { $inc: { NoOfComment: 1} });
+                await PostsOrSharesOrComments.updateOne({ PostID: blog.ParentId }, { $inc: { NoOfComment: 1} });
 
                 // Use offline message system for new comments
                 await offlineMessageManager.broadcastMessage({
@@ -919,7 +937,7 @@ io.on('connection', (socket) => {
             }
 
             io.to(`user:${userId}`).emit("post_response", { 
-                message: `${data.Type.toUpperCase()} added successfully!`, 
+                message: `${blog.Type.toUpperCase()} added successfully!`, 
                 success: true 
             });
 
@@ -980,8 +998,10 @@ io.on('connection', (socket) => {
 
             // Delete the post
             await PostsOrSharesOrComments.deleteOne({ PostID: data.postId });
-            await db.collection('Posts_Likes').deleteMany({ OriginalPostId: data.postId }); 
-            await db.collection('Posts_Bookmarks').deleteMany({ OriginalPostId: data.postId });
+            // Likes and bookmarks name their post as `postId` (they used to be looked up by a
+            // field they do not have, so none were ever removed).
+            await db.collection('Posts_Likes').deleteMany({ postId: data.postId });
+            await db.collection('Posts_Bookmarks').deleteMany({ postId: data.postId });
             await shares.deleteMany({ OriginalPostId: data.postId });
             await comments.deleteMany({ ParentId: data.postId });
 
@@ -993,18 +1013,27 @@ io.on('connection', (socket) => {
             } catch (error) {
                 console.error('Error deleting post media from S3:', error);
             }
-            // If the post is a comment, update the parent post
-            if(post.Type === 'comment') {
-                await offlineMessageManager.broadcastMessage({
-                    type: 'updatePost',
-                    data: { 
-                        postId: post.ParentId, 
-                        update: {
-                            NoOfComments: post.NoOfComments > 0 ? post.NoOfComments - 1 : 0
-                        },
-                        type: post.Type 
-                    }
-                }, userId);
+            // A deleted comment no longer counts on the post it answered.
+            if(post.Type === 'comment' && typeof post.ParentId === 'string' && post.ParentId) {
+                let parent: Document | null = null;
+                for (const parentCollection of [posts, shares, comments]) {
+                    parent = await parentCollection.findOneAndUpdate(
+                        { PostID: post.ParentId, NoOfComment: { $gt: 0 } },
+                        { $inc: { NoOfComment: -1 } },
+                        { returnDocument: 'after' }
+                    );
+                    if (parent) break;
+                }
+                if (parent) {
+                    await offlineMessageManager.broadcastMessage({
+                        type: 'updatePost',
+                        data: {
+                            postId: post.ParentId,
+                            update: { NoOfComment: parent.NoOfComment },
+                            type: post.Type
+                        }
+                    }, userId);
+                }
             }
 
             // Use offline message system for post deletion

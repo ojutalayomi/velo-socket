@@ -18,6 +18,7 @@ import { app, corsOptions, server } from './server.js';
 import callsRouter from './routes/calls.js';
 import announcementsRouter from './routes/announcements.js';
 import sessionsRouter from './routes/sessions.js';
+import { createEventLimiter } from './lib/eventLimiter.js';
 import { checkJoinRoom, distinctMembers } from './lib/joinRoom.js';
 import { socketAuthConfigProblem } from './lib/socketAuth.js';
 import { offlineMessageManager } from './offline-messages.js';
@@ -92,15 +93,14 @@ io.on('connection', async (socket: UserSocket) => {
   const userId = socket.handshake.query.userId as string;
   // Read by other connections' room-membership checks (a RemoteSocket only has `data`).
   socket.data.userId = userId;
-  const BATCH_INTERVAL = 5000; // 5 seconds
-  const statusUpdates = new Map();
 
-  setInterval(() => {
-    if (statusUpdates.size > 0) {
-      io.emit('batchUserStatus', Array.from(statusUpdates));
-      statusUpdates.clear();
-    }
-  }, BATCH_INTERVAL);
+  // A client that floods events is refused for the rest of the window; everyone else is unaffected.
+  // (This replaces a per-connection timer that was never cleared and never had anything to send.)
+  const allowEvent = createEventLimiter();
+  socket.use(([event], next) => {
+    if (typeof event !== 'string' || allowEvent(event)) return next();
+    next(new Error('Too many requests. Slow down.'));
+  });
 
   socket.on('register', async () => {
     // console.log('Connected to the socket ctrl:', userId);

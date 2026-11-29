@@ -10,6 +10,7 @@ import { forwardMessages } from "../lib/forwardMessages.js";
 import { openViewOnce } from '../lib/viewOnce.js';
 import { pinMessage, removePinsForMessage, unpinMessage } from '../lib/pinnedMessages.js';
 import { isChatParticipant } from '../utils.js';
+import { purgeChatLeftovers } from '../lib/chatPurge.js';
 import { getPrivacy } from '../privacy.js';
 import { ADMIN_DELETED_CONTENT, canDeleteChat, messageDeletion, parseParticipantUpdates, SENDER_DELETED_CONTENT } from '../lib/conversationUpdates.js';
 
@@ -120,7 +121,14 @@ io.on('connection', async (socket: UserSocket) => {
           io.to(`user:${userId}`).emit('chatError', { error: 'Message not found' });
           return;
         }
-        const data: Reaction = { ...incoming, userId };
+        // Only these fields are kept, and the person and the time are ours, not the client's.
+        const data: Reaction = {
+          _id: (typeof incoming._id === 'string' && ObjectId.isValid(incoming._id) ? incoming._id : new ObjectId().toString()) as unknown as ObjectId,
+          messageId: message._id.toString(),
+          userId,
+          reaction: incoming.reaction,
+          timestamp: new Date().toISOString(),
+        };
         // Check if user already reacted
         const existingReaction = await db.chatReactions().findOne({
           messageId: message._id.toString(),
@@ -234,9 +242,10 @@ io.on('connection', async (socket: UserSocket) => {
 
             // Collect attachment keys first: once the messages are deleted there is nothing left to read.
             const messages = await db.chatMessages()
-              .find({ chatId: chatId.toString() }, { projection: { attachments: 1 } })
+              .find({ chatId: chatId.toString() }, { projection: { _id: 1, attachments: 1 } })
               .toArray();
             const attachmentKeys = messages.flatMap(message => message.attachments ?? []);
+            const deletedMessageIds = messages.map(message => message._id.toString());
 
             await db.chats().deleteOne({ _id: chatId });
             await db.chatMessages().deleteMany({ chatId: chatId.toString() });
@@ -251,10 +260,12 @@ io.on('connection', async (socket: UserSocket) => {
               await db.files().deleteMany({ key: { $in: attachmentKeys } });
             }
 
-            const result2 = await db.chatParticipants().deleteMany({ chatId: chatId.toString() })
-            // console.log(result2)
-            const result3 = await db.readReceipts().deleteMany({ chatId: chatId.toString() })
-            // console.log(result3)
+            await db.readReceipts().deleteMany({ chatId: chatId.toString() });
+            // Their reactions, invite links and per-member settings went nowhere before.
+            await purgeChatLeftovers(db, chatId.toString(), deletedMessageIds)
+              .catch((error) => console.error('Error removing what the deleted chat left behind:', error));
+            // The member list goes last, once nothing else refers to the chat.
+            await db.chatParticipants().deleteMany({ chatId: chatId.toString() });
 
             // Everyone else's copy of the chat is now dead; remove it from their screens too.
             try {
@@ -544,6 +555,12 @@ io.on('connection', async (socket: UserSocket) => {
           return;
         }
 
+        // Only someone in the group can ask for it to be re-announced.
+        if (!(await isChatParticipant(chatId, userId))) {
+          ack?.();
+          return;
+        }
+
         const chat = await db.chats().findOne({ _id: new ObjectId(chatId) });
         if (!chat || chat.chatType !== 'Group') {
           ack?.();
@@ -585,6 +602,12 @@ io.on('connection', async (socket: UserSocket) => {
       try {
         const chatId = data?.chatId;
         if (!chatId || !ObjectId.isValid(chatId)) {
+          ack?.();
+          return;
+        }
+
+        // Only someone in the group can announce that people were added to it.
+        if (!(await isChatParticipant(chatId, userId))) {
           ack?.();
           return;
         }
@@ -644,7 +667,13 @@ io.on('connection', async (socket: UserSocket) => {
         const chat = await db.chats().findOne({ _id: new ObjectId(chatId) });
         const participants = chat ? await db.chatParticipants().find({ chatId }).toArray() : [];
         const memberIds = Array.from(new Set(participants.map(p => p.userId).filter(Boolean)));
-        const removedIds = Array.from(new Set(data.removedUserIds ?? [])).filter(id => !memberIds.includes(id));
+        // A member can announce a removal. Someone who has just left (no longer a member) can
+        // announce only their own.
+        const callerIsMember = memberIds.includes(userId);
+        const removedIds = Array.from(new Set(data.removedUserIds ?? []))
+          .filter((id): id is string => typeof id === 'string')
+          .filter(id => !memberIds.includes(id))
+          .filter(id => callerIsMember || id === userId);
         if (removedIds.length === 0) {
           ack?.();
           return;

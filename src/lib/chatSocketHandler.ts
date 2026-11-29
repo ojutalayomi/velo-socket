@@ -32,6 +32,8 @@ import { resolveStatusReply } from "./statusReply.js";
 import { unreadIncrement } from "./unreadCounts.js";
 import { uniqueStorageKey } from "./storageKey.js";
 import { viewOnceLabel, viewOnceRequestError } from "./viewOnceRules.js";
+import { isBlockedEitherWay, otherMember } from "./blockRules.js";
+import { clampTimestamp, messageLimitError } from "./messageInput.js";
 
 export const chatSocketHandler = async (
     data: MessageAttributes,
@@ -50,6 +52,15 @@ export const chatSocketHandler = async (
         console.error('chatMessage: Missing required fields', { chatId: data.chatId, senderId: senderId, receiverId: data.receiverId });
         io.to(`user:${senderId}`).emit('chatError', { error: 'Missing required fields' });
         return;
+      }
+
+      // Size and shape limits, before anything is read or uploaded.
+      if (!options.trustedSender && !options.preparedAttachments) {
+        const tooBig = messageLimitError(data.content, data.attachments);
+        if (tooBig) {
+          io.to(`user:${senderId}`).emit('chatError', { error: tooBig });
+          return;
+        }
       }
 
       // Reject non-members before any upload or write happens.
@@ -105,6 +116,19 @@ export const chatSocketHandler = async (
       })) {
         io.to(`user:${senderId}`).emit('chatError', { error: 'Only admins can send messages in this group' });
         return;
+      }
+
+      // What kind of chat this is comes from the stored chat, not from the client's claim.
+      if (group) data.chatType = group.chatType as typeof data.chatType;
+
+      // Nobody can message someone who blocked them, or someone they blocked, in a one-to-one chat.
+      if (group?.chatType === 'DM') {
+        const roster = await db.chatParticipants().find({ chatId: data.chatId }, { projection: { userId: 1 } }).toArray();
+        const other = otherMember(roster.map((r) => r.userId), senderId);
+        if (other && (await isBlockedEitherWay(db, senderId, other))) {
+          io.to(`user:${senderId}`).emit('chatError', { error: 'This message could not be sent' });
+          return;
+        }
       }
 
       // Call history cards are written by the call server only, never accepted from a client.
@@ -244,7 +268,7 @@ export const chatSocketHandler = async (
         sender: data.sender,
         receiverId: data.receiverId,
         content: data.content,
-        timestamp: data.timestamp ? new Date(data.timestamp).toISOString() : new Date().toISOString(),
+        timestamp: clampTimestamp(data.timestamp),
         chatType: data.chatType,
         reactions: data.reactions || [],
         attachments: attachmentsWithUrls || [],

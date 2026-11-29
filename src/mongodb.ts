@@ -205,6 +205,11 @@ export class MongoDBClient {
     return this.db.collection<Reaction>('Chat_Reactions');
   }
 
+  /** Invite links of group chats. */
+  chatInvites() {
+    return this.db.collection<{ chatId: string }>('Chat_Invites');
+  }
+
   /**
    * Gets the read receipts collection
    * @returns Collection for storing message read status

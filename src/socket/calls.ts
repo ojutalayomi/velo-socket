@@ -10,6 +10,8 @@ import { isChatParticipant } from '../utils.js';
 import { canSendMessage } from '../lib/chatPermissions.js';
 import { buildCallRecord } from '../lib/callRecord.js';
 import { chatSocketHandler } from '../lib/chatSocketHandler.js';
+import { isBlockedEitherWay } from '../lib/blockRules.js';
+import { callKind } from '../lib/callRules.js';
 
 const CALL_RING_TIMEOUT_MS = 30_000;
 /** Group calls ring longer, since many people may be rung. */
@@ -279,11 +281,20 @@ export const handleCallInvite = async (
     chatType: 'DM' | 'Group';
   }
 ) => {
-  const { roomId, targetUserId, callType, chatType } = data;
+  const { roomId, targetUserId, callType } = data;
   const callerId = socket.handshake.query.userId as string;
 
-  if (!callerId || !roomId) return;
+  if (!callerId || typeof roomId !== 'string' || !ObjectId.isValid(roomId)) return;
   if (callType !== 'audio' && callType !== 'video') return;
+
+  // One-to-one or group is a fact about the stored chat, not something the caller gets to claim.
+  const chatDb = await new MongoDBClient().init();
+  const storedChat = await chatDb.chats().findOne({ _id: new ObjectId(roomId) }, { projection: { chatType: 1 } });
+  const chatType = callKind(storedChat?.chatType);
+  if (!chatType) {
+    socket.emit('chatError', { error: 'You cannot call in this chat' });
+    return;
+  }
 
   if (chatType === 'DM' && (!targetUserId || targetUserId === callerId)) return;
 
@@ -292,6 +303,13 @@ export const handleCallInvite = async (
   if (membership.some((isMember) => !isMember)) {
     console.warn(`call:invite rejected; ${targets.join(' or ')} is not in chat ${roomId}`);
     socket.emit('chatError', { error: 'You are not a participant of this chat' });
+    return;
+  }
+
+  // Nobody can ring someone who blocked them, or someone they blocked. The caller is told it did
+  // not connect, like any other call that cannot go through.
+  if (chatType === 'DM' && (await isBlockedEitherWay(chatDb, callerId, targetUserId as string))) {
+    socket.emit('call:ended', { callId: null, reason: 'unavailable', local: true });
     return;
   }
 

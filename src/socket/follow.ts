@@ -14,6 +14,7 @@ import { loadNotificationPreferences } from '../notifications/settings.js';
 import { profileUrl } from '../notifications/targets.js';
 import { filterOnlineUsers } from '../presence.js';
 import { deliverPush } from '../push.js';
+import { followParty } from '../lib/followPayload.js';
 
 function formatName(user: {
     username?: string;
@@ -23,16 +24,8 @@ function formatName(user: {
     return [user?.firstname, user?.lastname].filter(Boolean).join(' ').trim() || user?.username || 'Someone';
 }
 
-/**
- * The follower as other people will see them. The client says who it is following; who it is
- * comes from the connection and the database, so a forged name can't ride along in the toast.
- */
-async function trustedFollowerDetails(db: MongoDBClient, followerId: string, claimed: any) {
-    const user = ObjectId.isValid(followerId)
-        ? await db.users().findOne({ _id: new ObjectId(followerId) }, { projection: { username: 1 } })
-        : null;
-    return { ...(claimed ?? {}), _id: followerId, username: user?.username ?? '' };
-}
+const userById = (db: MongoDBClient, id: string, projection: Record<string, 1>) =>
+    ObjectId.isValid(id) ? db.users().findOne({ _id: new ObjectId(id) }, { projection }) : Promise.resolve(null);
 
 io.on('connection', async (socket) => {
     // Handle follow event
@@ -54,30 +47,26 @@ io.on('connection', async (socket) => {
                 return;
             }
 
+            // Both people come from the database. Nothing the client wrote about them is passed on.
+            const [follower, followed] = await Promise.all([
+                userById(db, followerId, { username: 1, firstname: 1, lastname: 1, displayPicture: 1, verified: 1 }),
+                userById(db, followedId, { username: 1 }),
+            ]);
+            if (!followed) {
+                ack?.();
+                return;
+            }
+
             await offlineMessageManager.broadcastMessage({
                 type: 'followNotification',
                 data: {
-                    followedDetails: { ...data.followedDetails, _id: followedId },
-                    followerDetails: await trustedFollowerDetails(db, followerId, data.followerDetails),
-                    timestamp: data.time,
+                    followedDetails: followParty(followedId, followed),
+                    followerDetails: followParty(followerId, follower),
+                    timestamp: new Date().toISOString(),
                     following: true,
                 }
             }, undefined, [followedId, followerId]);
 
-            const follower = ObjectId.isValid(followerId)
-                ? await db.users().findOne(
-                    { _id: new ObjectId(followerId) },
-                    {
-                        projection: {
-                            username: 1,
-                            firstname: 1,
-                            lastname: 1,
-                            displayPicture: 1,
-                            verified: 1,
-                        },
-                    }
-                )
-                : null;
             const username = follower?.username || 'Someone';
 
             try {
@@ -145,7 +134,7 @@ io.on('connection', async (socket) => {
     // Handle unfollow event
     socket.on('unfollow', async (data: { followedDetails: any, followerDetails: any, time: string }, ack?: () => void) => {
         try {
-            const { followedDetails, followerDetails, time } = data ?? ({} as typeof data);
+            const { followedDetails } = data ?? ({} as typeof data);
             const followerId = socket.handshake.query.userId as string;
             const followedId = followedDetails?._id ? String(followedDetails._id) : '';
 
@@ -161,12 +150,16 @@ io.on('connection', async (socket) => {
                 return;
             }
 
+            const [follower, followed] = await Promise.all([
+                userById(db, followerId, { username: 1 }),
+                userById(db, followedId, { username: 1 }),
+            ]);
             await offlineMessageManager.broadcastMessage({
                 type: 'followNotification',
                 data: {
-                    followedDetails: { ...followedDetails, _id: followedId },
-                    followerDetails: await trustedFollowerDetails(db, followerId, followerDetails),
-                    timestamp: time,
+                    followedDetails: followParty(followedId, followed),
+                    followerDetails: followParty(followerId, follower),
+                    timestamp: new Date().toISOString(),
                     following: false,
                 }
             }, undefined, [followedId, followerId]);
