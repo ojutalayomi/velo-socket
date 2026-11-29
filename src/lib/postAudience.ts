@@ -1,5 +1,5 @@
 import type { MongoDBClient } from '../mongodb.js';
-import { canReplyToPost, canViewPost, normalizeVisibility } from './postVisibility.js';
+import { canReplyToPost, canViewPost, normalizeVisibility, replyPolicy } from './postVisibility.js';
 
 type PostLike = {
   Visibility?: unknown;
@@ -42,6 +42,8 @@ export type ThreadAccess = {
   canReply: boolean;
   /** Who should hear about activity on the thread: null means everyone online, otherwise just these accounts. */
   audience: string[] | null;
+  /** The audience a reply must be saved with: the thread's own, whatever the reply's author sent. */
+  inherited: { Visibility: 'everyone' | 'friends' | 'me'; WhoCanComment: 'everyone' | 'friends' | 'none' };
 };
 
 /**
@@ -59,11 +61,11 @@ export async function threadAccess(db: MongoDBClient, post: PostLike, actorId?: 
   const authorId = typeof root.UserId === 'string' ? root.UserId : '';
   const isAuthor = !!actorId && actorId === authorId;
   // Nobody reacts to, replies to or shares a post that is not live yet, not even its author.
-  if (root.scheduledFor) return { visible: false, canReply: false, audience: [authorId] };
-
   const visibility = normalizeVisibility(root.Visibility);
+  const inherited = { Visibility: visibility, WhoCanComment: replyPolicy(root) };
+  if (root.scheduledFor) return { visible: false, canReply: false, audience: [authorId], inherited };
   if (visibility === 'everyone' && root.Visibility !== 'none' && root.WhoCanComment !== 'friends') {
-    return { visible: true, canReply: canReplyToPost(root, actorId, false), audience: null };
+    return { visible: true, canReply: canReplyToPost(root, actorId, false), audience: null, inherited };
   }
 
   const mutualIds = authorId ? await getMutualIds(db, authorId) : [];
@@ -73,5 +75,6 @@ export async function threadAccess(db: MongoDBClient, post: PostLike, actorId?: 
     visible: canViewPost(root, actorId, isMutual),
     canReply: canReplyToPost(root, actorId, isMutual),
     audience,
+    inherited,
   };
 }

@@ -850,6 +850,10 @@ io.on('connection', (socket) => {
                 const audienceIds = access.audience;
                 if (audienceIds) mentionedActors = mentionedActors.filter((actor) => audienceIds.includes(actor.id));
 
+                // A reply is only as public as its thread: the author's own choice never widens it.
+                blog.Visibility = access.inherited.Visibility;
+                blog.WhoCanComment = access.inherited.WhoCanComment;
+
                 // Save the new comment and update the post
                 await comments.insertOne(withoutAuthor(blog));
             
