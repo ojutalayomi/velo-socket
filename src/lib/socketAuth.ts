@@ -49,8 +49,55 @@ export function verifySocketToken(token: unknown, secret: string | undefined, no
   return socketTokenClaims(token, secret, now)?.userId ?? null;
 }
 
-/** Whether the socket server refuses connections that carry no token. Off until clients send one. */
-export const socketAuthEnforced = () => process.env.SOCKET_AUTH_ENFORCE === 'true';
+type Env = Record<string, string | undefined>;
+
+/**
+ * Whether the socket server refuses connections that carry no signed token. On unless switched off
+ * on purpose (SOCKET_AUTH_ENFORCE=false), and that switch only works outside production: a
+ * connection's user id is otherwise just a claim anyone can make for anyone whose id they have seen,
+ * so a missing or mistyped setting must never leave a live server open.
+ */
+export function socketAuthEnforced(env: Env = process.env): boolean {
+  if (env.NODE_ENV === 'production') return true;
+  return env.SOCKET_AUTH_ENFORCE !== 'false';
+}
+
+/**
+ * What is wrong with the auth configuration, or null if nothing. With enforcement on and no secret
+ * every connection would be refused (or, before this check existed, accepted unchecked), so the
+ * server should not start.
+ */
+export function socketAuthConfigProblem(env: Env = process.env): string | null {
+  if (!socketAuthEnforced(env)) return null;
+  if (!env.SOCKET_AUTH_SECRET) {
+    return (
+      'SOCKET_AUTH_SECRET is not set. Connections must carry a token signed with it (the same value as the web app). ' +
+      'For local development without it, set SOCKET_AUTH_ENFORCE=false (ignored in production).'
+    );
+  }
+  return null;
+}
+
+export type HandshakeDecision = { ok: false } | { ok: true; claims: SocketTokenClaims | null };
+
+/**
+ * Whether a connection may proceed: it names a user (`claimedUserId`, from the query) and, unless
+ * enforcement is off, proves it with a signed token issued for that same user. Says nothing about
+ * whether the user or the token's session still exists; the caller checks those.
+ */
+export function judgeHandshake(
+  claimedUserId: unknown,
+  proof: unknown,
+  options: { enforced: boolean; secret: string | undefined; now?: number }
+): HandshakeDecision {
+  const claimed = typeof claimedUserId === 'string' ? claimedUserId : '';
+  if (!claimed) return { ok: false };
+  if (proof) {
+    const claims = socketTokenClaims(proof, options.secret, options.now);
+    return claims && claims.userId === claimed ? { ok: true, claims } : { ok: false };
+  }
+  return options.enforced ? { ok: false } : { ok: true, claims: null };
+}
 
 /** What an `Authorization: Bearer <token>` header proves, before the session is checked. */
 export function claimsFromBearer(header: string | undefined): SocketTokenClaims | null {

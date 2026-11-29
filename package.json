@@ -8,7 +8,8 @@
     "start": "node ./dist/app.js",
     "dev": "nodemon",
     "build": "tsc",
-    "seed:posts": "node --loader ts-node/esm src/scripts/seed-posts.ts"
+    "seed:posts": "node --loader ts-node/esm src/scripts/seed-posts.ts",
+    "cleanup:room-sets": "node --loader ts-node/esm src/scripts/clear-room-sets.ts"
   },
   "keywords": [],
   "author": "",

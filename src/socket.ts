@@ -4,7 +4,7 @@ import { corsOptions } from './server.js';
 import { server } from './server.js';
 import { getMongoDb } from './mongodb.js';
 import { isSessionLive } from './lib/sessionLive.js';
-import { socketAuthEnforced, socketTokenClaims } from './lib/socketAuth.js';
+import { judgeHandshake, socketAuthEnforced } from './lib/socketAuth.js';
 
 
 export const io = new Server(server, {
@@ -22,29 +22,30 @@ export type UserSocket = Socket & { userId?: string; };
 
 io.use(async (socket: UserSocket, next) => {
   const token = socket.handshake.query.userId;
-  if (!token) {
+  // The query's userId is only a claim. A signed token from the web app proves it, and one is
+  // required unless enforcement was switched off for local development (see socketAuthEnforced).
+  const decision = judgeHandshake(token, socket.handshake.auth?.token, {
+    enforced: socketAuthEnforced(),
+    secret: process.env.SOCKET_AUTH_SECRET,
+  });
+  if (!decision.ok) {
     return next(new Error('Authentication error'));
   }
-  // The query's userId is only a claim. A signed token from the web app proves it; once clients
-  // send one, SOCKET_AUTH_ENFORCE=true makes it mandatory.
-  const proof = socket.handshake.auth?.token;
-  if (proof) {
-    const claims = socketTokenClaims(proof, process.env.SOCKET_AUTH_SECRET);
-    if (!claims || claims.userId !== token.toString()) {
-      return next(new Error('Authentication error'));
-    }
-    // A token outlives the session it was issued for, so ask whether that session still exists.
-    if (!(await isSessionLive(await getMongoDb(), claims))) {
+  if (decision.claims) {
+    try {
+      // A token outlives the session it was issued for, so ask whether that session still exists.
+      if (!(await isSessionLive(await getMongoDb(), decision.claims))) {
+        return next(new Error('Authentication error'));
+      }
+    } catch {
       return next(new Error('Authentication error'));
     }
     // Remembered so that ending this one session can close just this connection.
-    socket.data.sid = claims.sid;
-  } else if (socketAuthEnforced()) {
-    return next(new Error('Authentication error'));
+    socket.data.sid = decision.claims.sid;
   }
   try {
     const db = await getMongoDb();
-    const user = await db.collection('Users').findOne({ _id: new ObjectId(token.toString()) });
+    const user = await db.collection('Users').findOne({ _id: new ObjectId(String(token)) });
     if (user?._id && user.suspended === true) {
       // Told apart from a bad login so the app can show why, instead of retrying forever.
       const suspended = new Error('Account suspended');

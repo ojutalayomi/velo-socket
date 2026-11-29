@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 src/scripts/seed-posts.ts
+# Redis writes its snapshot into the working directory when run locally
+*.rdb

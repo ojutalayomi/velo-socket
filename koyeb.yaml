@@ -45,6 +45,24 @@ services:
       - key: SOCKET_BROADCAST_SECRET
         secret: SOCKET_BROADCAST_SECRET
 
+      # Signs the tokens the web app gives its users to prove who they are when they connect.
+      # Must be the same value as SOCKET_AUTH_SECRET on the web app. The server refuses to start
+      # without it, and connections without a valid token are always refused in production.
+      - key: SOCKET_AUTH_SECRET
+        secret: SOCKET_AUTH_SECRET
+      - key: SOCKET_AUTH_ENFORCE
+        secret: SOCKET_AUTH_ENFORCE
+
+      # Web Push: the socket server asks the web app to send a push, proving it with this shared secret.
+      - key: PUSH_INTERNAL_SECRET
+        secret: PUSH_INTERNAL_SECRET
+      - key: PUSH_SERVICE_URL
+        secret: PUSH_SERVICE_URL
+
+      # The account that answers in AI chats
+      - key: AI_BOT_USER_ID
+        secret: AI_BOT_USER_ID
+
       # OpenRouter / AI
       - key: OPENROUTER_API_KEY
         secret: OPENROUTER_API_KEY

@@ -18,6 +18,8 @@ import { app, corsOptions, server } from './server.js';
 import callsRouter from './routes/calls.js';
 import announcementsRouter from './routes/announcements.js';
 import sessionsRouter from './routes/sessions.js';
+import { checkJoinRoom, distinctMembers } from './lib/joinRoom.js';
+import { socketAuthConfigProblem } from './lib/socketAuth.js';
 import { offlineMessageManager } from './offline-messages.js';
 import { redis as sharedRedis } from './redis.js';
 import chatHandler from './api/chat.js';
@@ -27,6 +29,16 @@ import { startScheduledPostSweep, sweepScheduledPosts } from './lib/scheduledPos
 import { withAuthors } from './lib/postAuthors.js';
 import { publishPost } from './socket/blog.js';
 import type { BlogPost } from './types.js';
+
+// Refuse to start misconfigured: without the auth secret every user id is just a claim anyone can make.
+const authProblem = socketAuthConfigProblem();
+if (authProblem) {
+  console.error(`Refusing to start: ${authProblem}`);
+  process.exit(1);
+}
+if (process.env.NODE_ENV === 'production' && process.env.SOCKET_AUTH_ENFORCE === 'false') {
+  console.warn('SOCKET_AUTH_ENFORCE=false is ignored in production: connections must carry a signed token.');
+}
 
 app.use(cors(corsOptions));
 
@@ -78,6 +90,8 @@ ensureNotificationIndexes();
 io.on('connection', async (socket: UserSocket) => {
   // console.log('Connected to the socket ctrl');
   const userId = socket.handshake.query.userId as string;
+  // Read by other connections' room-membership checks (a RemoteSocket only has `data`).
+  socket.data.userId = userId;
   const BATCH_INTERVAL = 5000; // 5 seconds
   const statusUpdates = new Map();
 
@@ -178,38 +192,28 @@ io.on('connection', async (socket: UserSocket) => {
     io.to(`group:${room}`).emit('offer', {offer, room});
   });
 
+  const legacyRooms = new Set<string>();
   socket.on('join-room', async (roomId) => {
-    // Add type checking and logging
-    console.log('join-room called with:', roomId, 'type:', typeof roomId);
-
-    if (typeof roomId !== 'string') {
-      console.error('Invalid roomId type:', typeof roomId, 'value:', roomId);
-      return;
-    }
-
     // These prefixes are private rooms (a user's own events, a chat's members, a call's
-    // participants). Joining one by name would let anyone listen in on it.
-    if (/^(user|group|callu):/.test(roomId)) {
-      console.warn(`join-room rejected for reserved room ${roomId} (user ${userId})`);
+    // participants). Joining one by name would let anyone listen in on it; the name and the number
+    // of rooms are bounded too (see lib/joinRoom.ts).
+    const decision = checkJoinRoom(roomId, legacyRooms);
+    if (!decision.ok) {
+      console.warn(`join-room rejected (${decision.reason}) for user ${userId}`);
       return;
     }
 
-    socket.join(roomId);
+    await socket.join(decision.room);
+    legacyRooms.add(decision.room);
 
-    // Check if this is a call room (starts with 'call_')
-    if (roomId.startsWith('call_')) {
-      // Call room - just join, no Redis storage needed
-      console.log(`User ${userId} joined call room: ${roomId}`);
-    } else {
-      // Regular chat room - store in Redis
-      await redis.sadd(`room:${roomId}`, userId);
-      const roomMembers = await redis.smembers(`room:${roomId}`);
-      if (roomMembers.length >= 2) {
-        io.to(roomId).emit('user-joined');
+    // Who is in the room is socket.io's own live membership, which goes away when people leave or
+    // disconnect. (It used to be a Redis set per room that nothing ever cleaned up.)
+    if (!decision.room.startsWith('call_')) {
+      const members = await io.in(decision.room).fetchSockets();
+      if (distinctMembers(members) >= 2) {
+        io.to(decision.room).emit('user-joined');
       }
     }
-
-    // console.log(`User ${socket.id} joined room ${roomId}`);
   });
 
   socket.on('hangup', (room) => {
