@@ -1,7 +1,9 @@
+import 'dotenv/config';
 import Redis from 'ioredis';
 
+import { redisOptions } from './lib/redisOptions.js';
+
 const redisUrl = process.env.REDIS_URL?.trim();
-const host = process.env.REDIS_HOST?.trim();
 
 if (!redisUrl) {
   throw new Error(
@@ -9,17 +11,8 @@ if (!redisUrl) {
   );
 }
 
-export const redis = new Redis(redisUrl, {
-  tls: {
-    servername: host,
-  },
-  connectTimeout: 10_000,
-  maxRetriesPerRequest: 1,
-  retryStrategy: (attempt) => Math.min(attempt * 1_000, 10_000),
-});
+export const redis = new Redis(redisUrl, redisOptions(redisUrl, process.env.REDIS_HOST));
 
 redis.on('error', (error) => {
   console.error(`[Redis] Connection error: ${error.message}`);
 });
-
-
