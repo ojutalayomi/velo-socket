@@ -18,6 +18,7 @@ import { app, corsOptions, server } from './server.js';
 import callsRouter from './routes/calls.js';
 import announcementsRouter from './routes/announcements.js';
 import sessionsRouter from './routes/sessions.js';
+import viewOnceRouter from './routes/viewOnce.js';
 import { createEventLimiter } from './lib/eventLimiter.js';
 import { checkJoinRoom, distinctMembers } from './lib/joinRoom.js';
 import { socketAuthConfigProblem } from './lib/socketAuth.js';
@@ -49,6 +50,7 @@ app.use(cors(corsOptions));
 app.use('/api/calls', callsRouter);
 app.use('/api/announcements', announcementsRouter);
 app.use('/api/sessions', sessionsRouter);
+app.use('/api/view-once', viewOnceRouter);
 app.use('/api/chat', chatHandler)
 
 let port = Number(process.env.PORT) || 8080;

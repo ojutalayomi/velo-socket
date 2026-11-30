@@ -116,3 +116,9 @@ export async function presignChatFileUrl(BUCKET_NAME: string, fileKey: string, s
     { expiresIn, signingDate }
   );
 }
+
+/** The object itself, as a stream, for files that are only ever served through this server. */
+export async function getObjectStream(BUCKET_NAME: string, fileKey: string) {
+  const out = await s3Client.send(new GetObjectCommand({ Bucket: BUCKET_NAME, Key: fileKey }));
+  return { body: out.Body as NodeJS.ReadableStream | undefined, contentLength: out.ContentLength, contentType: out.ContentType };
+}

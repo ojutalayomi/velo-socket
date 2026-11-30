@@ -3,6 +3,8 @@ import { ObjectId } from 'mongodb';
 import { MongoDBClient } from '../mongodb.js';
 import { offlineMessageManager } from '../offline-messages.js';
 import * as S3 from '../s3.js';
+import { redis } from '../redis.js';
+import { issueViewOnceToken } from './viewOnceToken.js';
 import { everyoneOpened, openViewOnceError, viewOnceDeleteAt, viewOnceLinkSeconds } from './viewOnceRules.js';
 
 const BUCKET = 'files-for-chat';
@@ -91,7 +93,9 @@ export async function openViewOnce(db: MongoDBClient, params: { userId: string; 
   const seconds = viewOnceLinkSeconds(doc.messageType);
   let url: string;
   try {
-    url = await S3.presignGetUrl(BUCKET, file.key, seconds);
+    // Not a storage link: a single-use path on this server, resolved against the socket URL by the client.
+    const token = await issueViewOnceToken(redis, { key: file.key, type: String(file.type ?? '') });
+    url = `/api/view-once/${token}`;
   } catch (error) {
     console.error('view once: could not make a link', error);
     return { ok: false, error: 'Could not open this right now' };
