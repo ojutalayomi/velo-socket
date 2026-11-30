@@ -21,6 +21,7 @@ import { resolveAudience } from '../lib/postVisibility.js';
 import { pollOutlivesSchedule, validateScheduledFor } from '../lib/scheduling.js';
 import { deleteFileFromS3 } from "../s3.js";
 import { createdPostType, planReaction, sanitizeCaption } from "../lib/postInput.js";
+import { mediaKindField } from "../lib/mediaKind.js";
 import { POST_MEDIA_BUCKET, deletableMediaKeys, sanitizePostMedia } from "../lib/postMedia.js";
 import { offlineMessageManager } from '../offline-messages.js';
 import { redis } from '../redis.js';
@@ -566,6 +567,7 @@ io.on('connection', (socket) => {
                         Visibility: quoteAudience.Visibility,
                         Caption: quoteCaption, // Include user's caption
                         Image: quoteMedia,
+                        ...mediaKindField(quoteMedia),
                         IsFollowing: false,
                         NoOfLikes: 0,
                         Liked: false,
@@ -749,6 +751,7 @@ io.on('connection', (socket) => {
                 Visibility: audience.Visibility,
                 Caption: caption,
                 Image: media,
+                ...mediaKindField(media),
                 IsFollowing: false,
                 NoOfLikes: 0,
                 Liked: false,

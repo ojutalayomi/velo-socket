@@ -609,6 +609,8 @@ export type BlogPost = {
   Visibility: 'everyone' | 'friends' | 'me';
   Caption: string;
   Image: string[];
+  /** Set from the first link in `Image` when the post is made; "none" when it has no media. */
+  MediaKind?: 'image' | 'video' | 'none';
   NoOfLikes: number;
   Liked: boolean;
   NoOfComment: number;
