@@ -1,3 +1,4 @@
+import { createBoundedCache } from './lib/boundedCache.js';
 import { MongoDBClient } from './mongodb.js';
 
 export interface PrivacySettings {
@@ -17,7 +18,8 @@ const DEFAULTS: PrivacySettings = {
 // Short-lived per-instance cache so hot paths (typing events) don't hit the DB each time.
 // Entries are dropped on `updateSettings`; other instances pick changes up within the TTL.
 const CACHE_TTL_MS = 30_000;
-const cache = new Map<string, { value: PrivacySettings; expires: number }>();
+// Bounded: it used to keep one entry per user ever seen, for as long as the process ran.
+const cache = createBoundedCache<PrivacySettings>({ ttlMs: CACHE_TTL_MS, maxEntries: 20_000 });
 
 function fromDoc(doc: Record<string, unknown> | null): PrivacySettings {
   const out = { ...DEFAULTS };
@@ -29,11 +31,11 @@ function fromDoc(doc: Record<string, unknown> | null): PrivacySettings {
 
 export async function getPrivacy(userId: string): Promise<PrivacySettings> {
   const hit = cache.get(userId);
-  if (hit && hit.expires > Date.now()) return hit.value;
+  if (hit) return hit;
   const db = await new MongoDBClient().init();
   const doc = (await db.userSettings().findOne({ userId })) as Record<string, unknown> | null;
   const value = fromDoc(doc);
-  cache.set(userId, { value, expires: Date.now() + CACHE_TTL_MS });
+  cache.set(userId, value);
   return value;
 }
 
