@@ -1,5 +1,6 @@
 import { ObjectId } from 'mongodb';
 import { groupsOf } from './lib/groupRooms.js';
+import { createMembershipCache, createMembershipCheck } from './lib/membershipCache.js';
 import { io } from './socket.js';
 import { MongoDBClient } from './mongodb.js';
 import type Redis from 'ioredis';
@@ -64,16 +65,18 @@ export async function updateLastActive(userId: string, redis: Redis) {
 
 export const fetchUserGroup = async (userId: string) => groupsOf(await new MongoDBClient().init(), userId);
 
+/** Who is known to be in which chat, briefly. See lib/membershipCache.ts for what is and isn't cached. */
+export const membershipCache = createMembershipCache();
+
 /** Membership is the existence of a Chat_Participants row for (chatId, userId). */
-export const isChatParticipant = async (chatId: string, userId: string) => {
-  if (!chatId || !userId) return false;
+export const isChatParticipant = createMembershipCheck(membershipCache, async (chatId, userId) => {
   const db = await new MongoDBClient().init();
   const participant = await db.chatParticipants().findOne(
     { chatId, userId },
     { projection: { _id: 1 } }
   );
   return Boolean(participant);
-};
+});
 
 export async function updateReadReceipts(userId: string, redis: Redis) {
   await redis.set(`user:${userId}:readReceipts`, new Date().toISOString());

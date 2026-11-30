@@ -10,7 +10,8 @@ import { announceMessage } from "../lib/announceMessage.js";
 import { forwardMessages } from "../lib/forwardMessages.js";
 import { openViewOnce } from '../lib/viewOnce.js';
 import { pinMessage, removePinsForMessage, unpinMessage } from '../lib/pinnedMessages.js';
-import { isChatParticipant } from '../utils.js';
+import { BROADCAST_CONCURRENCY, forEachLimit } from '../lib/concurrency.js';
+import { isChatParticipant, membershipCache } from '../utils.js';
 import { purgeChatLeftovers } from '../lib/chatPurge.js';
 import { getPrivacy } from '../privacy.js';
 import { ADMIN_DELETED_CONTENT, canDeleteChat, messageDeletion, parseParticipantUpdates, SENDER_DELETED_CONTENT } from '../lib/conversationUpdates.js';
@@ -75,7 +76,7 @@ io.on('connection', async (socket: UserSocket) => {
           );
         }
 
-        for (const recipientId of recipientIds) {
+        await forEachLimit(recipientIds, BROADCAST_CONCURRENCY, async (recipientId) => {
           const recipientChat = {
             ...chat,
             _id: chat._id.toString(),
@@ -93,7 +94,7 @@ io.on('connection', async (socket: UserSocket) => {
             userId,
             [recipientId]
           );
-        }
+        });
 
         ack?.();
       } catch (error) {
@@ -268,6 +269,7 @@ io.on('connection', async (socket: UserSocket) => {
               .catch((error) => console.error('Error removing what the deleted chat left behind:', error));
             // The member list goes last, once nothing else refers to the chat.
             await db.chatParticipants().deleteMany({ chatId: chatId.toString() });
+            membershipCache.forgetChat(chatId.toString());
 
             // Everyone else's copy of the chat is now dead; remove it from their screens too.
             try {
@@ -492,15 +494,7 @@ io.on('connection', async (socket: UserSocket) => {
 
     // Typing is only relayed inside a chat the sender is in, and always as the sender: a client
     // can neither type "as" someone else nor aim the indicator at a room it does not belong to.
-    const typingMembers = new Map<string, number>();
-    const isTypingMember = async (chatId: string, memberId: string) => {
-      const key = `${chatId}:${memberId}`;
-      const until = typingMembers.get(key);
-      if (until && until > Date.now()) return true;
-      if (!(await isChatParticipant(chatId, memberId))) return false;
-      typingMembers.set(key, Date.now() + 30_000);
-      return true;
-    };
+    const isTypingMember = (chatId: string, memberId: string) => isChatParticipant(chatId, memberId);
     const typingEvent = async (data: { user?: Partial<UserSchema>; to?: unknown; chatId?: unknown }) => {
       const to = typeof data?.to === 'string' ? data.to : '';
       const chatId = to.startsWith('group:') ? to.slice('group:'.length) : typeof data?.chatId === 'string' ? data.chatId : '';
@@ -632,23 +626,23 @@ io.on('connection', async (socket: UserSocket) => {
         io.in(memberIds.map(id => `user:${id}`)).socketsJoin(`group:${chatId}`);
 
         // Added members need the whole conversation; requestId must be the recipient.
-        for (const addedUserId of addedIds) {
+        await forEachLimit(addedIds, BROADCAST_CONCURRENCY, async (addedUserId) => {
           const chatPayload = { ...chat, _id: chat._id.toString(), participants: forViewer(participants, addedUserId) };
           await offlineMessageManager.broadcastMessage(
             { type: 'newChat', data: { chat: chatPayload, requestId: addedUserId } },
             undefined,
             [addedUserId]
           );
-        }
+        });
 
         // One roster per member: their own settings stay on their own row only.
-        for (const memberId of memberIds) {
+        await forEachLimit(memberIds, BROADCAST_CONCURRENCY, async (memberId) => {
           await offlineMessageManager.broadcastMessage(
             { type: 'chatParticipantsUpdated', data: { chatId, participants: forViewer(participants, memberId), adminIds: chat.adminIds ?? [] } },
             undefined,
             [memberId]
           );
-        }
+        });
 
         ack?.();
       } catch (error) {
@@ -678,6 +672,8 @@ io.on('connection', async (socket: UserSocket) => {
           .filter((id): id is string => typeof id === 'string')
           .filter(id => !memberIds.includes(id))
           .filter(id => callerIsMember || id === userId);
+        // They are no longer members: stop answering "yes" for them from memory.
+        for (const removedId of removedIds) membershipCache.forget(chatId, removedId);
         if (removedIds.length === 0) {
           ack?.();
           return;
@@ -685,22 +681,22 @@ io.on('connection', async (socket: UserSocket) => {
 
         io.in(removedIds.map(id => `user:${id}`)).socketsLeave(`group:${chatId}`);
 
-        for (const removedUserId of removedIds) {
+        await forEachLimit(removedIds, BROADCAST_CONCURRENCY, async (removedUserId) => {
           await offlineMessageManager.broadcastMessage(
             { type: 'chatRemoved', data: { chatId } },
             undefined,
             [removedUserId]
           );
-        }
+        });
 
         if (chat && memberIds.length > 0) {
-          for (const memberId of memberIds) {
+          await forEachLimit(memberIds, BROADCAST_CONCURRENCY, async (memberId) => {
             await offlineMessageManager.broadcastMessage(
               { type: 'chatParticipantsUpdated', data: { chatId, participants: forViewer(participants, memberId), adminIds: chat.adminIds ?? [] } },
               undefined,
               [memberId]
             );
-          }
+          });
         }
 
         ack?.();
