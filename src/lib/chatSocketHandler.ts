@@ -34,6 +34,7 @@ import { uniqueStorageKey } from "./storageKey.js";
 import { viewOnceLabel, viewOnceRequestError } from "./viewOnceRules.js";
 import { isBlockedEitherWay, otherMember } from "./blockRules.js";
 import { clampTimestamp, messageLimitError } from "./messageInput.js";
+import { signAttachments } from "./signedFiles.js";
 
 export const chatSocketHandler = async (
     data: MessageAttributes,
@@ -534,6 +535,9 @@ export const chatSocketHandler = async (
         }
       }
 
+      // Stored links are not readable (the bucket is private); everyone gets signed links.
+      const deliverableAttachments = await signAttachments(attachmentsWithUrls);
+
       if (data.chatType === 'Group') {
         try {
           // Live emit to group members in room and Queue for offline group members: fetch participants
@@ -541,7 +545,7 @@ export const chatSocketHandler = async (
           const userIds = participants.map(p => p.userId).filter(Boolean);
           await offlineMessageManager.broadcastMessage({
             type: 'newMessage',
-            data: message.toMessageAttributes(attachmentsWithUrls)
+            data: message.toMessageAttributes(deliverableAttachments)
           }, undefined, userIds);
         } catch (error) {
           console.error('Error queuing group message for offline users:', error);
@@ -555,7 +559,7 @@ export const chatSocketHandler = async (
           const targets = rosterIds.length > 0 ? Array.from(new Set([senderId, ...rosterIds])) : [senderId];
           await offlineMessageManager.broadcastMessage({
             type: 'newMessage',
-            data: message.toMessageAttributes(attachmentsWithUrls)
+            data: message.toMessageAttributes(deliverableAttachments)
           }, undefined, targets);
         } catch (error) {
           console.error('Error queuing direct message for offline users:', error);
@@ -586,7 +590,7 @@ export const chatSocketHandler = async (
           db,
           redis,
           chatId: data.chatId,
-          trigger: message.toMessageAttributes(attachmentsWithUrls),
+          trigger: message.toMessageAttributes(deliverableAttachments),
           deliver: (reply, botId) => chatSocketHandler(reply, db, botId, { trustedSender: true }),
         }).catch((error) => console.error('Error replying as AI:', error));
       }

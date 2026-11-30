@@ -103,3 +103,16 @@ export async function presignGetUrl(BUCKET_NAME: string, fileKey: string, second
     { expiresIn: seconds }
   );
 }
+
+/**
+ * A read link for a chat file. Unlike `presignGetUrl` the signing time is fixed by the caller,
+ * so everyone who asks within the same window gets the identical link (browsers and the media
+ * cache can reuse it) and no per-request state is needed.
+ */
+export async function presignChatFileUrl(BUCKET_NAME: string, fileKey: string, signingDate: Date, expiresIn: number) {
+  return getSignedUrl(
+    s3Client,
+    new GetObjectCommand({ Bucket: BUCKET_NAME, Key: fileKey }),
+    { expiresIn, signingDate }
+  );
+}
