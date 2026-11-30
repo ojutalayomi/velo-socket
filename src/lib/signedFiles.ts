@@ -5,7 +5,7 @@
  * A link stays valid for three windows from the start of the window it was signed in (24 to 36
  * hours), long enough for a message that waited in the offline queue.
  */
-import { presignChatFileUrl } from '../s3';
+import { presignChatFileUrl } from '../s3.js';
 
 export const CHAT_FILES_BUCKET = 'files-for-chat';
 export const SIGN_WINDOW_MS = 12 * 60 * 60 * 1000;

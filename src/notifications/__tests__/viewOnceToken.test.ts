@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { issueViewOnceToken, redeemViewOnceToken, servedContentType, VIEW_ONCE_TOKEN_TTL_SECONDS } from '../../lib/viewOnceToken';
+import { issueViewOnceToken, redeemViewOnceToken, servedContentType, VIEW_ONCE_TOKEN_TTL_SECONDS } from '../../lib/viewOnceToken.js';
 
 function fakeRedis() {
   const store = new Map<string, string>();

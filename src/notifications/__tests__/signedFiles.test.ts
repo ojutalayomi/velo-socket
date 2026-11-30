@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 process.env.AWS_ACCESSKEY = 'AKIADUMMYDUMMYDUMMY';
 process.env.AWS_SECRETKEY = 'dummy';
 
-import { signAttachments, signChatFileUrl, signingWindowStart, keyOfAttachment, SIGN_WINDOW_MS, LINK_LIFETIME_SECONDS } from '../../lib/signedFiles';
+import { signAttachments, signChatFileUrl, signingWindowStart, keyOfAttachment, SIGN_WINDOW_MS, LINK_LIFETIME_SECONDS } from '../../lib/signedFiles.js';
 
 const T0 = Date.UTC(2026, 0, 1, 3, 30);
 
