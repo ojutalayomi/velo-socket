@@ -1,4 +1,4 @@
-# Velo Socket Server
+# OyaGist Socket Server
 
 A real-time communication server with calling functionality built with Socket.IO, Express, and TypeScript.
 

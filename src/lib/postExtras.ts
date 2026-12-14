@@ -111,7 +111,7 @@ export function canonicalKlipyContent(content: unknown): string | null {
   }
 }
 
-/** A shared Velo user. Only the id is taken from the sender; the rest is read from the account. */
+/** A shared OyaGist user. Only the id is taken from the sender; the rest is read from the account. */
 export type ContactData = { userId: string; name: string; username: string; displayPicture: string; verified: boolean };
 
 export function requestedContactId(content: unknown): string | null {
@@ -135,7 +135,7 @@ export function contactContent(user: {
 }): string {
   const data: ContactData = {
     userId: user._id.toString(),
-    name: user.name || [user.firstname, user.lastname].filter(Boolean).join(' ').trim() || user.username || 'Velo user',
+    name: user.name || [user.firstname, user.lastname].filter(Boolean).join(' ').trim() || user.username || 'OyaGist user',
     username: user.username ?? '',
     displayPicture: user.displayPicture ?? '',
     verified: Boolean(user.verified),

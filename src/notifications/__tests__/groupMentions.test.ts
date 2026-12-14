@@ -63,7 +63,7 @@ test('buildAiContext labels humans, keeps bot turns, and skips empty messages', 
       { content: 'who is free?', sender: { id: 'u1', name: 'Ada' } },
       { content: '   ', sender: { id: 'u2', name: 'Bo' } },
       { content: 'I am', sender: { id: 'u3', username: 'cy' } },
-      { content: 'Ada and Cy.', sender: { id: 'bot', name: 'Velo AI' } },
+      { content: 'Ada and Cy.', sender: { id: 'bot', name: 'OyaGist AI' } },
       { content: '@ai summarise', sender: { id: 'u1', name: 'Ada' } },
     ],
     'bot'

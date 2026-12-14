@@ -19,7 +19,7 @@ const MAX_REPLY_TOKENS = Number(process.env.AI_MAX_TOKENS) > 0 ? Number(process.
 const COOLDOWN_SECONDS = 8;
 
 const SYSTEM_PROMPT =
-  'You are Velo AI, an assistant inside a group chat on Velo. Several people talk in this chat and ' +
+  'You are OyaGist AI, an assistant inside a group chat on OyaGist. Several people talk in this chat and ' +
   'each of their messages starts with their name. Answer the person who most recently mentioned ' +
   '@ai, using the earlier messages as context. Be concise, use Markdown only when it helps, and ' +
   'do not start your reply with your own name.';
@@ -83,7 +83,7 @@ export async function replyAsAi(params: GroupAiParams): Promise<void> {
 
   const claimed = await redis.set(`ai:cooldown:${chatId}:${askerId}`, '1', 'EX', COOLDOWN_SECONDS, 'NX');
   if (!claimed) {
-    io.to(`user:${askerId}`).emit('chatError', { error: 'Velo AI is still replying. Try again in a few seconds.' });
+    io.to(`user:${askerId}`).emit('chatError', { error: 'OyaGist AI is still replying. Try again in a few seconds.' });
     return;
   }
 
@@ -155,7 +155,7 @@ export async function replyAsAi(params: GroupAiParams): Promise<void> {
     await deliver(reply.toMessageAttributes(), botId);
   } catch (error) {
     console.error('[ai] Failed to reply in group:', error);
-    io.to(`user:${askerId}`).emit('chatError', { error: 'Velo AI could not reply right now.' });
+    io.to(`user:${askerId}`).emit('chatError', { error: 'OyaGist AI could not reply right now.' });
   } finally {
     io.to(room).emit('userStopTyping', { user: typingUser, to: room, chatId });
   }
