@@ -71,6 +71,10 @@ export function buildLikeDedupeKey(
   return buildDedupeKey('like', targetType, targetId, recipientId, actorId);
 }
 
+export function buildFollowRequestDedupeKey(recipientId: string, actorId: string): string {
+  return buildDedupeKey('follow_request', 'user', actorId, recipientId, actorId);
+}
+
 export function buildFollowDedupeKey(recipientId: string, actorId: string): string {
   return buildDedupeKey('follow', 'user', actorId, recipientId, actorId);
 }

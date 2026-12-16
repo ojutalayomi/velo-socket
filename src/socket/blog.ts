@@ -17,6 +17,7 @@ import { io } from '../socket.js';
 import { maybeReplyAsAiToPost, type PostLike } from '../lib/postAi.js';
 import { sanitizeGif, sanitizeLocation, sanitizePoll } from '../lib/postExtras.js';
 import { getMutualIds, threadAccess } from '../lib/postAudience.js';
+import { limitToFollowers } from '../lib/privateAccounts.js';
 import { resolveAudience } from '../lib/postVisibility.js';
 import { pollOutlivesSchedule, validateScheduledFor } from '../lib/scheduling.js';
 import { deleteFileFromS3 } from "../s3.js";
@@ -164,11 +165,16 @@ export async function publishPost(blog: BlogPost): Promise<void> {
 
     // Only the people who may see the post hear about it: everyone online for a public post,
     // mutual follows for "friends", nobody for "only me".
-    const audienceIds = blog.Visibility === 'everyone'
-        ? null
-        : blog.Visibility === 'friends'
-            ? await getMutualIds(inboxDb, userId)
-            : [];
+    // A private account's posts go to its followers only, whatever the post's own visibility.
+    const audienceIds = await limitToFollowers(
+        inboxDb,
+        userId,
+        blog.Visibility === 'everyone'
+            ? null
+            : blog.Visibility === 'friends'
+                ? await getMutualIds(inboxDb, userId)
+                : []
+    );
     if (audienceIds) mentionedActors = mentionedActors.filter((actor) => audienceIds.includes(actor.id));
 
     if (!audienceIds || audienceIds.length > 0) {
@@ -507,12 +513,15 @@ io.on('connection', (socket) => {
                         }
                     }, userId);
         
-                    await offlineMessageManager.broadcastMessage({
-                        type: 'newPost',
-                        data: {
-                            blog: repost,
-                        }
-                    }, userId);
+                    const repostAudience = await limitToFollowers(inboxDb, userId, null);
+                    if (!repostAudience || repostAudience.length > 0) {
+                        await offlineMessageManager.broadcastMessage({
+                            type: 'newPost',
+                            data: {
+                                blog: repost,
+                            }
+                        }, userId, repostAudience ?? undefined);
+                    }
 
                     // Notify original post author about the repost
                     try {
@@ -605,11 +614,15 @@ io.on('connection', (socket) => {
                     }, userId);
         
                     // A quote set to friends or only me is announced to that audience alone.
-                    const quoteAudienceIds = quote.Visibility === 'everyone'
-                        ? null
-                        : quote.Visibility === 'friends'
-                            ? await getMutualIds(inboxDb, userId)
-                            : [];
+                    const quoteAudienceIds = await limitToFollowers(
+                        inboxDb,
+                        userId,
+                        quote.Visibility === 'everyone'
+                            ? null
+                            : quote.Visibility === 'friends'
+                                ? await getMutualIds(inboxDb, userId)
+                                : []
+                    );
                     if (!quoteAudienceIds || quoteAudienceIds.length > 0) {
                         await offlineMessageManager.broadcastMessage({
                             type: 'newPost',
@@ -850,7 +863,8 @@ io.on('connection', (socket) => {
                 if (!access.canReply) {
                     return io.to(`user:${userId}`).emit("post_response", { message: "You can't reply to this post.", success: false });
                 }
-                const audienceIds = access.audience;
+                // A private commenter's reply is told to their followers (and the thread's audience) only.
+                const audienceIds = await limitToFollowers(inboxDb, userId, access.audience);
                 if (audienceIds) mentionedActors = mentionedActors.filter((actor) => audienceIds.includes(actor.id));
 
                 // A reply is only as public as its thread: the author's own choice never widens it.

@@ -79,7 +79,12 @@ export function visibleToFilter(viewerId: string | undefined, mutualIds: string[
   return { $or: or };
 }
 
-/** Published and visible to the viewer: one clause to add to any list of posts. */
-export function readableFilter(viewerId: string | undefined, mutualIds: string[], prefix = "") {
-  return { $and: [{ [at(prefix, "scheduledFor")]: { $exists: false } }, visibleToFilter(viewerId, mutualIds, prefix)] };
+/**
+ * Published and visible to the viewer: one clause to add to any list of posts. `hiddenAuthorIds`
+ * are authors whose posts the viewer may not see at all, e.g. private accounts they don't follow.
+ */
+export function readableFilter(viewerId: string | undefined, mutualIds: string[], prefix = "", hiddenAuthorIds: string[] = []) {
+  const clauses: Record<string, unknown>[] = [{ [at(prefix, "scheduledFor")]: { $exists: false } }, visibleToFilter(viewerId, mutualIds, prefix)];
+  if (hiddenAuthorIds.length > 0) clauses.push({ [at(prefix, "UserId")]: { $nin: hiddenAuthorIds } });
+  return { $and: clauses };
 }

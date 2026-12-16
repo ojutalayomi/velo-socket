@@ -136,7 +136,14 @@ export type BlockedUser = {
   createdAt: string;
 }
 
-export type NotificationType = 'like' | 'comment' | 'follow' | 'mention' | 'share';
+export type NotificationType =
+  | 'like'
+  | 'comment'
+  | 'follow'
+  | 'follow_request'
+  | 'follow_accepted'
+  | 'mention'
+  | 'share';
 
 export type NotificationTarget = 'post' | 'comment' | 'chat_message' | 'user' | 'status';
 
@@ -164,6 +171,13 @@ export type InAppNotification = {
   chatType?: string;
   createdAt: Date;
   readAt: Date | null;
+};
+
+/** A follow waiting for the approval of a private account (collection Follow_Requests). */
+export type FollowRequestSchema = {
+  requesterId: string;
+  targetId: string;
+  time: string;
 };
 
 export type FollowersSchema = {

@@ -1,4 +1,5 @@
 import type { MongoDBClient } from '../mongodb.js';
+import { getPrivateAudience } from './privateAccounts.js';
 import { canReplyToPost, canViewPost, normalizeVisibility, replyPolicy } from './postVisibility.js';
 
 type PostLike = {
@@ -51,6 +52,24 @@ export type ThreadAccess = {
  * post's audience decides: its visibility, who can reply, and who is told about new activity.
  */
 export async function threadAccess(db: MongoDBClient, post: PostLike, actorId?: string): Promise<ThreadAccess> {
+  const { access, authorId } = await resolveThread(db, post, actorId);
+  // A private account's thread belongs to its followers, whatever the post itself says.
+  const privateAudience = authorId ? await getPrivateAudience(db, authorId) : null;
+  if (!privateAudience) return access;
+  const allowed = !!actorId && privateAudience.includes(actorId);
+  return {
+    ...access,
+    visible: access.visible && allowed,
+    canReply: access.canReply && allowed,
+    audience: access.audience ? access.audience.filter((id) => privateAudience.includes(id)) : privateAudience,
+  };
+}
+
+async function resolveThread(
+  db: MongoDBClient,
+  post: PostLike,
+  actorId?: string
+): Promise<{ access: ThreadAccess; authorId: string }> {
   let root: PostLike = post;
   for (let depth = 0; depth < 8 && root.Type === 'comment' && typeof root.ParentId === 'string' && root.ParentId; depth++) {
     const parent = await findPostAnywhere(db, root.ParentId);
@@ -63,18 +82,21 @@ export async function threadAccess(db: MongoDBClient, post: PostLike, actorId?: 
   // Nobody reacts to, replies to or shares a post that is not live yet, not even its author.
   const visibility = normalizeVisibility(root.Visibility);
   const inherited = { Visibility: visibility, WhoCanComment: replyPolicy(root) };
-  if (root.scheduledFor) return { visible: false, canReply: false, audience: [authorId], inherited };
+  if (root.scheduledFor) return { authorId, access: { visible: false, canReply: false, audience: [authorId], inherited } };
   if (visibility === 'everyone' && root.Visibility !== 'none' && root.WhoCanComment !== 'friends') {
-    return { visible: true, canReply: canReplyToPost(root, actorId, false), audience: null, inherited };
+    return { authorId, access: { visible: true, canReply: canReplyToPost(root, actorId, false), audience: null, inherited } };
   }
 
   const mutualIds = authorId ? await getMutualIds(db, authorId) : [];
   const isMutual = !!actorId && mutualIds.includes(actorId);
   const audience = visibility === 'me' ? [authorId] : visibility === 'friends' ? [authorId, ...mutualIds] : null;
   return {
-    visible: canViewPost(root, actorId, isMutual),
-    canReply: canReplyToPost(root, actorId, isMutual),
-    audience,
-    inherited,
+    authorId,
+    access: {
+      visible: canViewPost(root, actorId, isMutual),
+      canReply: canReplyToPost(root, actorId, isMutual),
+      audience,
+      inherited,
+    },
   };
 }
