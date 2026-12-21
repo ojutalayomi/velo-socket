@@ -25,8 +25,10 @@ import { socketAuthConfigProblem } from './lib/socketAuth.js';
 import { offlineMessageManager } from './offline-messages.js';
 import { redis as sharedRedis } from './redis.js';
 import chatHandler from './api/chat.js';
-import { MongoDBClient } from './mongodb.js';
+import { MongoDBClient, getMongoDb } from './mongodb.js';
 import { ensureInAppIndexes } from './notifications/inApp.js';
+import { isWriteEvent, readOnlyReason } from './lib/readOnly.js';
+import { getReadOnlyState } from './lib/readOnlyState.js';
 import { startScheduledPostSweep, sweepScheduledPosts } from './lib/scheduledPosts.js';
 import { startStatusSweep, sweepExpiredStatuses } from './lib/statusSweep.js';
 import { deleteFileFromS3 } from './s3.js';
@@ -64,6 +66,8 @@ startViewOnceSweep(() => new MongoDBClient().init());
 // Posts scheduled for later go live here, on the server that already owns the announcing.
 startScheduledPostSweep(async () => {
   const db = await new MongoDBClient().init();
+  // While the site is read-only nothing new goes live; due posts wait and go out once it is lifted.
+  if ((await getReadOnlyState(await getMongoDb(), undefined)).site) return 0;
   return sweepScheduledPosts(db.posts() as never, async (doc) => {
     const [withAuthor] = await withAuthors(db.users(), [doc]);
     await publishPost(withAuthor as unknown as BlogPost);
@@ -118,6 +122,16 @@ io.on('connection', async (socket: UserSocket) => {
   socket.use(([event], next) => {
     if (typeof event !== 'string' || allowEvent(event)) return next();
     next(new Error('Too many requests. Slow down.'));
+  });
+
+  // Read-only mode (whole site or this account): refuse anything that creates or changes content.
+  socket.use(async ([event], next) => {
+    if (!isWriteEvent(event)) return next();
+    const db = await getMongoDb();
+    const reason = readOnlyReason(await getReadOnlyState(db, userId));
+    if (!reason) return next();
+    socket.emit('readOnly', { event, message: reason });
+    next(new Error(reason));
   });
 
   socket.on('register', async () => {
