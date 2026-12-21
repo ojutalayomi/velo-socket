@@ -68,10 +68,12 @@ startScheduledPostSweep(async () => {
   const db = await new MongoDBClient().init();
   // While the site is read-only nothing new goes live; due posts wait and go out once it is lifted.
   if ((await getReadOnlyState(await getMongoDb(), undefined)).site) return 0;
+  // Posts by read-only accounts wait too; they go out once the account is allowed to post again.
+  const held = (await db.users().find({ readOnly: true }, { projection: { _id: 1 } }).toArray()).map((u) => String(u._id));
   return sweepScheduledPosts(db.posts() as never, async (doc) => {
     const [withAuthor] = await withAuthors(db.users(), [doc]);
     await publishPost(withAuthor as unknown as BlogPost);
-  });
+  }, new Date(), 50, held);
 });
 
 // Expired statuses are removed here, with their views, likes and media, before the database's own backstop.

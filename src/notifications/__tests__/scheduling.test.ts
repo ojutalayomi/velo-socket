@@ -96,3 +96,18 @@ test('one failing announcement does not stop the others', async () => {
   }
   assert.deepEqual(seen, ['x', 'y']);
 });
+
+test('posts by held authors (read-only accounts) are skipped and stay scheduled', async () => {
+  let filter: Record<string, unknown> = {};
+  const posts = {
+    findOneAndUpdate: async (f: Record<string, unknown>) => {
+      filter = f;
+      return null;
+    },
+    updateOne: async () => ({}),
+  };
+  await sweepScheduledPosts(posts as never, async () => {}, now, 50, ['u1', 'u2']);
+  assert.deepEqual(filter.UserId, { $nin: ['u1', 'u2'] });
+  await sweepScheduledPosts(posts as never, async () => {}, now);
+  assert.equal('UserId' in filter, false);
+});

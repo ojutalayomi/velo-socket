@@ -20,10 +20,16 @@ export const WRITE_EVENTS: ReadonlySet<string> = new Set([
   'chat:updated',
   'post',
   'reactToPost',
+  'reactToPost(share)',
   'deletePost',
   'follow',
   'unfollow',
   'followRequest',
+  'followRequestAccepted',
+  'followRequestRejected',
+  'followRequestCancelled',
+  'pinMessage',
+  'unpinMessage',
   'status:create',
   'status:delete',
   'status:like',
@@ -31,6 +37,20 @@ export const WRITE_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 /** `admin`: admins are exempt from the site switch (so they can lift it), not from their own account switch. */
+/**
+ * Events that are deliberately allowed in read-only mode. Every event the server listens for must be
+ * in exactly one of these two lists; `readOnlyCoverage.test.ts` fails when a new one is in neither.
+ */
+export const READ_ONLY_OK_EVENTS: ReadonlySet<string> = new Set([
+  'register', 'activity', 'subscribeToUser', 'joinChat', 'leaveChat', 'join-room', 'user-joined', 'getRoomMembers',
+  'typing', 'stopTyping', 'markRead', 'status:view',
+  // Call signalling after an invite (the invite itself is a write).
+  'call:answer', 'call:end', 'call:hangup', 'call:active', 'callOffer', 'offer', 'answer', 'candidate', 'hangup',
+  'webrtc:offer', 'webrtc:answer', 'webrtc:candidate',
+  // Relayed by the web server after its own (already gated) REST route.
+  'chat:participantsAdded', 'chat:participantsRemoved', 'account:suspended',
+]);
+
 export type ReadOnlyState = { site: boolean; siteMessage?: string; user: boolean; admin?: boolean };
 
 export function isWriteEvent(event: unknown): boolean {

@@ -14,7 +14,9 @@ export async function sweepScheduledPosts(
   posts: PostsLike,
   publish: (post: Document) => Promise<void>,
   now = new Date(),
-  max = 50
+  max = 50,
+  /** Authors whose posts must wait (read-only accounts). They stay scheduled and go out once the flag is lifted. */
+  heldAuthors: string[] = []
 ): Promise<number> {
   const nowIso = now.toISOString();
   const staleClaim = new Date(now.getTime() - CLAIM_TIMEOUT_MS).toISOString();
@@ -24,6 +26,7 @@ export async function sweepScheduledPosts(
     const claimed = await posts.findOneAndUpdate(
       {
         scheduledFor: { $lte: nowIso },
+        ...(heldAuthors.length ? { UserId: { $nin: heldAuthors } } : {}),
         $or: [{ publishing: { $exists: false } }, { publishing: { $lt: staleClaim } }],
       },
       { $set: { publishing: nowIso } },
