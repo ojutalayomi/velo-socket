@@ -38,6 +38,7 @@ const toOpenRouterMessage = (message: MessageAttributes, humanUserId: string) =>
 };
 
 const chatHandler: RequestHandler = async (req, res) => {
+  const requestStart = Date.now();
   const botId = process.env.AI_BOT_USER_ID;
   let bot: SocialMediaUser | null = null;
   try {
@@ -80,6 +81,7 @@ const chatHandler: RequestHandler = async (req, res) => {
     const messages = (req.body.messages as MessageAttributes[]).slice(-MAX_HISTORY_MESSAGES);
 
     const lastUserMessage = messages[messages.length - 1];
+    const modelStart = Date.now();
     const result = await openRouter.chat.completions.create({
         model: aiModel(),
         messages: messages.map((message) => toOpenRouterMessage(message, lastUserMessage.sender.id)) as any,
@@ -92,6 +94,8 @@ const chatHandler: RequestHandler = async (req, res) => {
           'explicit'
         ],
     });
+
+    console.log(`[AI] /api/chat model=${aiModel()} turns=${messages.length} model_ms=${Date.now() - modelStart} total_ms=${Date.now() - requestStart}`);
 
     const botResponse = await ChatMessage.fromOpenRouterResponse(
       result, 
