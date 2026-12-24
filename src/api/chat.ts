@@ -12,6 +12,9 @@ import { requestUserId } from '../lib/serviceAuth.js';
 
 const router = Router();
 
+// The client sends the whole conversation; only the latest turns go to the model (cost, speed, request size).
+const MAX_HISTORY_MESSAGES = 30;
+
 const toOpenRouterMessage = (message: MessageAttributes, humanUserId: string) => {
   const role = message.sender.id === humanUserId ? 'user' : 'assistant';
   const firstAttachment = Array.isArray(message.attachments) && message.attachments.length > 0
@@ -74,7 +77,7 @@ const chatHandler: RequestHandler = async (req, res) => {
     }
 
     io.to(bot._id.toString()).emit('userTyping', { data: bot?.getClientSafeData(), to: bot?._id.toString() });
-    const messages = req.body.messages as MessageAttributes[];
+    const messages = (req.body.messages as MessageAttributes[]).slice(-MAX_HISTORY_MESSAGES);
 
     const lastUserMessage = messages[messages.length - 1];
     const result = await openRouter.chat.completions.create({

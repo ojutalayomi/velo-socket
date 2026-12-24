@@ -35,8 +35,9 @@ const formatGinTimestamp = (date: Date) => {
 
 // Middleware
 app.use(securityHeaders);
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// /api/chat (AI bot) receives the whole conversation, which passed the 100kb default.
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 app.use((req, res, next) => {
   const start = process.hrtime.bigint();
