@@ -167,8 +167,15 @@ const chatHandler: RequestHandler = async (req, res) => {
 
     io.to(lastUserMessage.receiverId).emit('userStopTyping', { data: bot?.getClientSafeData(), to: bot?._id.toString() });
 
-    void chatSocketHandler(lastUserMessage, db, callerId).catch(err => console.error("Error handling user message in chatSocketHandler:", err));
-    void chatSocketHandler(botResponse.toMessageAttributes(), db).catch(err => console.error("Error handling bot response in chatSocketHandler:", err));
+    // Both are saved before the answer goes back, and the bot's reply is checked in the database,
+    // because it is already on the user's screen (streamed) and a silent failure would hide here.
+    await Promise.all([
+      chatSocketHandler(lastUserMessage, db, callerId).catch(err => console.error("Error handling user message in chatSocketHandler:", err)),
+      chatSocketHandler(botResponse.toMessageAttributes(), db).catch(err => console.error("Error handling bot response in chatSocketHandler:", err)),
+    ]);
+    const stored = await db.chatMessages().findOne({ _id: botResponse._id }, { projection: { _id: 1 } });
+    if (!stored) console.error(`[AI] bot reply ${messageId} was NOT saved (chat ${lastUserMessage.chatId}, ${fullText.length} chars)`);
+    else console.log(`[AI] bot reply ${messageId} saved`);
     res.json({ result: botResponse.toMessageAttributes(), reply: botResponse.content });
     return;
   } catch (error) {
