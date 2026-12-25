@@ -94,7 +94,9 @@ export class ChatMessage implements MessageSchema {
         humanUserId: string,
         botUserId: string,
         messageType: MessageType,
-        chatType: ChatType
+        chatType: ChatType,
+        /** When the reply was streamed, the id the user's screen already shows it under. */
+        messageId?: string
     ): Promise<ChatMessage | null> {
         const content = apiResponse?.choices?.[0]?.message?.content;
         const responseText = Array.isArray(content)
@@ -126,7 +128,7 @@ export class ChatMessage implements MessageSchema {
 
         // 2. Prepare data for the new ChatMessage object
         const botResponseData = {
-            _id: "",
+            _id: messageId || "",
             chatId,
             // The human user is the receiver of the bot's message
             receiverId: humanUserId, 
